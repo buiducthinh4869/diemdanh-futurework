@@ -44,7 +44,9 @@ var SRC_SELF = 'Tự đăng ký';
 var LOG_WEB = 'Web';                  // cột Nguon của Log: lượt điểm danh qua web
 var LOG_ADMIN = 'Admin';              // ... do admin điểm danh bù một người
 var LOG_IMPORT = 'Nhập bù';           // ... nhập bù hàng loạt (adminImport)
-var SCHOOLS = ['TUAF', 'TUEBA'];
+var SCHOOLS = ['TUAF', 'TUEBA', 'HVU'];
+// HVU dates are school-specific; legacy TUAF/TUEBA rounds remain unchanged.
+var HVU_DATES = ['2026-12-12', '2026-12-19', '2026-12-26'];
 var BC_HEADERS = ['ID', 'Ho_ten', 'Truong', 'Ngay_hoc', 'Diem_danh', 'Dot'];
 
 var ROSTER_HEADERS = ['ID học viên', 'Trường', 'Khoa', 'Đợt học', 'Họ và tên', 'Năm sinh', 'Giới tính',
@@ -112,11 +114,19 @@ function noAccent_(s) {
     .toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-function dotOf_(iso) {
+function dotOf_(iso, school) {
+  if (school === 'HVU') return HVU_DATES.indexOf(iso) >= 0 ? 'Đợt 1' : OUT_OF_DOT;
   for (var i = 0; i < DOTS.length; i++) {
     if (iso >= DOTS[i].from && iso <= DOTS[i].to) return DOTS[i].name;
   }
+  // Without a school this is only the global opening gate, never a person's round.
+  if (!school && HVU_DATES.indexOf(iso) >= 0) return 'Đợt 1';
   return OUT_OF_DOT;
+}
+
+function schoolDayAllowed_(iso, school) {
+  if (school === 'HVU') return dotOf_(iso, school) !== OUT_OF_DOT;
+  return dotOf_(iso, school) !== OUT_OF_DOT || scheduleFor_(iso).outsideOverride === true;
 }
 
 /** "yyyy-MM-dd HH:mm[:ss]" (giờ VN) -> Date, hoặc null. Chỉ có ngày -> 10:00. */
@@ -162,7 +172,7 @@ function nowInfo_(fakeOverride) {
 function statusOf_(info) {
   return {
     ok: true, date: info.date, dateISO: info.iso, time: info.time, epoch: info.epoch,
-    dot: info.dot, open: info.open, message: info.message, openAt: info.openAt, closeAt: info.closeAt, fake: info.fake
+    dot: info.dot, schoolDots: { TUAF: dotOf_(info.iso, 'TUAF'), TUEBA: dotOf_(info.iso, 'TUEBA'), HVU: dotOf_(info.iso, 'HVU') }, open: info.open, message: info.message, openAt: info.openAt, closeAt: info.closeAt, fake: info.fake
   };
 }
 
@@ -313,7 +323,7 @@ function personOut_(p) {
 }
 
 function unitsOf_(roster) {
-  var seen = {}, out = { TUAF: [], TUEBA: [] };
+  var seen = {}, out = { TUAF: [], TUEBA: [], HVU: [] };
   roster.forEach(function (r) {
     if (r.src !== SRC_ORIG || !out[r.school]) return;
     var k = r.school + '|' + noAccent_(r.khoa);
@@ -440,6 +450,8 @@ function actionCheckin_(p) {
 
 /** Gọi khi đã giữ khóa. Log là nguồn duy nhất; khóa trùng theo (Ngày, ID). */
 function recordCheckinLocked_(ss, person, ctx, nguon, deviceHash) {
+  if (!schoolDayAllowed_(ctx.iso, person.school)) return { error: { ok: false, code: 'closed', message: 'Trường của Anh/Chị không có lịch điểm danh ngày này.' } };
+  ctx.dot = dotOf_(ctx.iso, person.school);
   if (nguon === LOG_WEB) {
     if (!deviceHash) return { error: deviceError_(true) };
     var owner = deviceOwner_(ss, ctx.iso, deviceHash);
@@ -530,6 +542,7 @@ function actionRegister_(p) {
   var phone = str_(p.phone).replace(/[^0-9+\-\s().]/g, '').substring(0, 20);
   if (!name || name.length < 2) return { ok: false, code: 'invalid', message: 'Vui lòng nhập họ và tên.' };
   if (SCHOOLS.indexOf(school) < 0) return { ok: false, code: 'invalid', message: 'Vui lòng chọn trường.' };
+  if (!schoolDayAllowed_(info.iso, school)) return { ok: false, code: 'closed', message: 'Trường của Anh/Chị không có lịch điểm danh ngày này.' };
   if (!khoa) return { ok: false, code: 'invalid', message: 'Vui lòng chọn hoặc nhập khoa.' };
   if (dot !== 'Đợt 1' && dot !== 'Đợt 2') return { ok: false, code: 'invalid', message: 'Vui lòng chọn đợt học.' };
   if (year && (!/^\d{4}$/.test(year) || Number(year) < 1930 || Number(year) > 2010))
@@ -716,11 +729,12 @@ function buildDailySummaryLocked_(dateStr, dot) {
 
   // Đáng lẽ phải đi = thuộc đợt hiện hành + trường có lớp + đã có tên trong danh sách vào ngày đó
   // (người tự đăng ký sau ngày này không bị tính vắng ngày này, để số liệu ngày cũ không đổi khi tổng hợp lại)
-  var expected = function (r) { return r.dot === dot && classSet[r.school] && (!r.regDate || r.regDate <= dateStr || seen[r.id]); };
+  var expected = function (r) { return r.dot === dotOf_(dateStr, r.school) && classSet[r.school] && (!r.regDate || r.regDate <= dateStr || seen[r.id]); };
   var inDot = roster.filter(expected);
   var stats = {}, sumRows = [];
-  var ctrlD1Today = function (l) { return dot === 'Đợt 1' && l.arm === 'Control'; };
+  var ctrlD1Today = function (l) { return dotOf_(dateStr, l.school) === 'Đợt 1' && l.arm === 'Control'; };
   classSchools.forEach(function (sc) {
+    var dot = dotOf_(dateStr, sc);
     var att = today.filter(function (l) { return l.school === sc; });
     var exp = inDot.filter(function (r) { return r.school === sc; });
     var right = att.filter(function (l) { return l.dotReg === dot; }).length;
@@ -800,8 +814,8 @@ function readClassDays_(ss) {
   var out = { byKey: {}, bySchool: {} }, sh = ss.getSheetByName(TAB.SUM);
   if (!sh || sh.getLastRow() < 2) return out;
   sh.getRange(2, 1, sh.getLastRow() - 1, 3).getValues().forEach(function (r) {
-    var iso = sumDateIso_(r[0]), sc = str_(r[1]), dot = str_(r[2]) || dotOf_(iso);
-    if (!iso || !sc || dotOf_(iso) === OUT_OF_DOT) return;
+    var iso = sumDateIso_(r[0]), sc = str_(r[1]), dot = str_(r[2]) || dotOf_(iso, sc);
+    if (!iso || !sc || dotOf_(iso, sc) === OUT_OF_DOT) return;
     var k = sc + '|' + dot;
     (out.byKey[k] = out.byKey[k] || []).push(iso);
     (out.bySchool[sc] = out.bySchool[sc] || {})[iso] = true;
@@ -827,7 +841,7 @@ function writeAttendance_(ss, roster, log) {
     var own = 0, lastAbsent = '', wrong = 0;
     days.forEach(function (d) { if (a[d]) own++; else lastAbsent = d; });
     var school = cd.bySchool[p.school] || {};
-    Object.keys(a).forEach(function (d) { if (school[d] && dotOf_(d) !== p.dot) wrong++; });
+    Object.keys(a).forEach(function (d) { if (school[d] && dotOf_(d, p.school) !== p.dot) wrong++; });
     return [p.id, p.name, p.school, p.khoa, p.dot, p.arm, days.length, own, wrong,
       days.length ? own / days.length : '', lastAbsent ? dmyOf_(lastAbsent) : ''];
   });
@@ -871,6 +885,7 @@ function writeBaoCao_(ss, dateStr, dot, roster, today, seen, classSet, stats) {
   roster.forEach(function (r) { byId[r.id] = r; });
   SCHOOLS.forEach(function (sc) {
     if (!classSet[sc]) return;
+    var dot = dotOf_(dateStr, sc), dn = dotNum_(dot);
     var inBlock1 = {};
     roster.filter(function (r) { return r.school === sc && r.dot === dot; }).sort(cmpId_).forEach(function (r) {
       inBlock1[r.id] = true;
@@ -1042,9 +1057,10 @@ function adminCheckin(date, id) {
   var person = findPerson_(id, true);
   if (!person) throw new Error('Không có ID ' + id + ' trong DanhSach.');
   var now = nowInfo_();
-  var ctx = { iso: date, date: dmyOf_(date), dot: dotOf_(date), ts: now.ts, time: now.time };
+  var ctx = { iso: date, date: dmyOf_(date), dot: dotOf_(date, person.school), ts: now.ts, time: now.time };
   var res = withLock_(function () {
     var r = recordCheckinLocked_(ss_(), person, ctx, LOG_ADMIN);
+    if (r.error) return r.error;
     return { ok: true, status: r.status, time: r.time, date: date, dot: ctx.dot };
   });
   if (res.status === 'ok') res.summary = afterEdit_(date);
@@ -1068,8 +1084,8 @@ function adminImport(items) {
   items.forEach(function (it, i) {
     var id = str_(it && it.id), date = '';
     try { date = normDate_(it && it.date); } catch (e) { bad.push({ index: i, id: id, reason: 'ngày không hợp lệ' }); return; }
-    if (dotOf_(date) === OUT_OF_DOT) { bad.push({ index: i, id: id, date: date, reason: 'ngày không thuộc đợt nào' }); return; }
     if (!byId[id]) { bad.push({ index: i, id: id, date: date, reason: 'ID không có trong DanhSach' }); return; }
+    if (dotOf_(date, byId[id].school) === OUT_OF_DOT) { bad.push({ index: i, id: id, date: date, reason: 'trường không có đợt học ngày này' }); return; }
     if (dup[date + '|' + id]) return;
     dup[date + '|' + id] = true;
     clean.push({ date: date, person: byId[id] });
@@ -1083,7 +1099,7 @@ function adminImport(items) {
     }
     clean.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
     clean.forEach(function (c) {
-      var p = c.person, dotNow = dotOf_(c.date), k = c.date + '|' + p.id;
+      var p = c.person, dotNow = dotOf_(c.date, p.school), k = c.date + '|' + p.id;
       out.byDate[c.date] = out.byDate[c.date] || 0;
       if (have[k]) { out.skipped++; return; }
       have[k] = true;
