@@ -96,7 +96,10 @@
     var wasOpen = !!(st.status && st.status.open);
     st.status = s;
     $('infoDate').textContent = 'Hôm nay: ' + s.date;
-    $('infoDot').textContent = 'Đợt hiện hành: ' + s.dot;
+    var rounds = s.schoolDots || {};
+    var roundText = Object.keys(rounds).filter(function (school) { return rounds[school] !== 'Ngoài đợt'; })
+      .map(function (school) { return school + ': ' + rounds[school]; }).join('; ');
+    $('infoDot').textContent = 'Đợt hiện hành: ' + (roundText || s.dot);
     $('infoTime').textContent = 'Giờ hệ thống ' + s.time;
     $('fakeBanner').hidden = !s.fake;
     var b = $('badge');
@@ -139,7 +142,7 @@
         r.fields.forEach(function (f, i) { o[f] = row[i]; });
         return o;
       }));
-      st.units = r.units || { TUAF: [], TUEBA: [] };
+      st.units = r.units || { TUAF: [], TUEBA: [], HVU: [] };
       st.rosterAt = Date.now();
       return true;
     }
