@@ -47,6 +47,7 @@ var LOG_IMPORT = 'Nhập bù';           // ... nhập bù hàng loạt (adminIm
 var SCHOOLS = ['TUAF', 'TUEBA', 'HVU'];
 // HVU dates are school-specific; legacy TUAF/TUEBA rounds remain unchanged.
 var HVU_DATES = ['2026-12-12', '2026-12-19', '2026-12-26'];
+var HVU_DATES_ROUND2 = ['2027-01-09', '2027-01-16', '2027-01-23'];
 var BC_HEADERS = ['ID', 'Ho_ten', 'Truong', 'Ngay_hoc', 'Diem_danh', 'Dot'];
 
 var ROSTER_HEADERS = ['ID học viên', 'Trường', 'Khoa', 'Đợt học', 'Họ và tên', 'Năm sinh', 'Giới tính',
@@ -115,12 +116,16 @@ function noAccent_(s) {
 }
 
 function dotOf_(iso, school) {
-  if (school === 'HVU') return HVU_DATES.indexOf(iso) >= 0 ? 'Đợt 1' : OUT_OF_DOT;
+  if (school === 'HVU') {
+    if (HVU_DATES.indexOf(iso) >= 0) return 'Đợt 1';
+    return HVU_DATES_ROUND2.indexOf(iso) >= 0 ? 'Đợt 2' : OUT_OF_DOT;
+  }
   for (var i = 0; i < DOTS.length; i++) {
     if (iso >= DOTS[i].from && iso <= DOTS[i].to) return DOTS[i].name;
   }
   // Without a school this is only the global opening gate, never a person's round.
   if (!school && HVU_DATES.indexOf(iso) >= 0) return 'Đợt 1';
+  if (!school && HVU_DATES_ROUND2.indexOf(iso) >= 0) return 'Đợt 2';
   return OUT_OF_DOT;
 }
 
